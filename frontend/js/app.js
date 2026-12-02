@@ -40,6 +40,7 @@ createApp({
     const molabInfo = ref({});
     const weatherInfo = ref({});
     const stubMsg = ref("");
+    const weatherDailyMsg = ref("");
     const lockKey = ref("cert:1:1");
     const compareVarietyId = ref(null);
     const compareResult = ref(null);
@@ -49,7 +50,7 @@ createApp({
     const readyQueue = ref([]);
     const loginForm = ref({ username: "dispatcher", password: "seedtrial" });
     const seasonForm = ref({ code: "", crop: "水稻", region: "", year: 2026 });
-    const phenoForm = ref({ plot_id: null, trait_code: "T-PH", value_num: 100 });
+    const phenoForm = ref({ plot_id: null, trait_code: "T-PH", value_num: 100, source: "observer" });
     const dusForm = ref({ season_id: null, variety_id: null, specificity: 0.8, uniformity: 0.85, stability: 0.78 });
     const certForm = ref({ season_id: null, variety_id: null, conclusion: "予以审定通过" });
 
@@ -193,9 +194,14 @@ createApp({
       } catch (e) { stubMsg.value = e.message; }
     }
     async function pingWeather() {
+      weatherDailyMsg.value = "";
       try {
-        await api.get("/api/stubs/weather_station/daily");
-      } catch (e) { stubMsg.value = e.message; }
+        const data = await api.get("/api/stubs/weather_station/daily");
+        // 空桩已修：任何 200 缓存日值都属异常，不得回灌产量。
+        weatherDailyMsg.value = "异常：空桩不应返回日值 " + JSON.stringify(data);
+      } catch (e) {
+        weatherDailyMsg.value = "空桩 501（预期）：" + (e.message || String(e)) + "，缓存日值禁顶替产量";
+      }
     }
     function formatMeans(m) {
       if (!m) return "—";
@@ -256,7 +262,7 @@ createApp({
     return {
       TABS, authed, user, tab, flash, flashErrFlag, canDispatch,
       overview, seasons, varieties, plots, traits, phenotypes, dusList, certificates,
-      locks, audits, history, seasonBoard, selectedSeason, molabInfo, weatherInfo, stubMsg,
+      locks, audits, history, seasonBoard, selectedSeason, molabInfo, weatherInfo, stubMsg, weatherDailyMsg,
       lockKey, compareVarietyId, compareResult, matrixRows, coverageRows, fieldbook, readyQueue,
       loginForm, seasonForm, phenoForm, dusForm, certForm,
       doLogin, logout, refreshAll, loadPlots, loadPheno, loadSeasonBoard, formatMap, formatMeans,

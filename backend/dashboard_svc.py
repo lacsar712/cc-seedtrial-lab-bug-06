@@ -8,7 +8,8 @@ from db import connect
 from i18n_labels import help_pack
 from season_rules import recommend_next_actions, season_health
 from workflow import build_pipeline_view
-from paint_06 import lamp, mark_green
+from paint_06 import lamp
+from stubs_weather import weather_station_online
 
 router = APIRouter(tags=["dashboard"])
 
@@ -23,7 +24,6 @@ def meta_labels(authorization: AuthHeader):
 def overview(authorization: AuthHeader):
     require_user(authorization)
     with connect() as conn:
-        mark_green(conn)
         seasons = conn.execute("SELECT COUNT(*) c FROM trial_seasons").fetchone()["c"]
         plots = conn.execute("SELECT COUNT(*) c FROM field_plots").fetchone()["c"]
         pheno = conn.execute("SELECT COUNT(*) c FROM phenotype_records").fetchone()["c"]
@@ -36,6 +36,7 @@ def overview(authorization: AuthHeader):
         draft = conn.execute(
             "SELECT COUNT(*) c FROM certificates WHERE cert_kind='draft'"
         ).fetchone()["c"]
+        chip = lamp(conn)
     return {
         "seasons": seasons,
         "plots": plots,
@@ -43,8 +44,9 @@ def overview(authorization: AuthHeader):
         "dus_sealed": sealed,
         "certs_formal": formal,
         "certs_draft": draft,
-        "paint_chip": lamp(conn),
-        "paint_title": "气象缓存顶替产量",
+        "paint_chip": chip,
+        "paint_title": "田间气象站空桩·缓存日值顶替产量口径灯",
+        "weather_station_online": weather_station_online(),
     }
 
 

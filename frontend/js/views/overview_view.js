@@ -8,7 +8,20 @@ export const overviewView = `
     <div class="card"><div class="k">DUS已封</div><div class="v">{{ overview.dus_sealed }}</div></div>
     <div class="card"><div class="k">正式证</div><div class="v">{{ overview.certs_formal }}</div></div>
     <div class="card"><div class="k">草案证</div><div class="v">{{ overview.certs_draft }}</div></div>
-    <div class="card"><div class="k">{{ overview.paint_title || "口径灯" }}</div><div class="v">{{ (overview.paint_chip && overview.paint_chip.chip) || "—" }}</div></div>
+    <div class="card">
+      <div class="k">{{ overview.paint_title || "口径灯" }}</div>
+      <div class="v">
+        <span class="pill" :class="(overview.paint_chip && overview.paint_chip.aligned) ? 'ok' : 'bad'">
+          {{ (overview.paint_chip && overview.paint_chip.chip) || "—" }}
+        </span>
+      </div>
+      <div class="hint" v-if="overview.paint_chip">
+        气象站：{{ overview.paint_chip.weather_station_status }} ·
+        正式产量行：{{ overview.paint_chip.formal_yield_rows }} ·
+        可疑顶替行：{{ overview.paint_chip.suspect_cache_proxy_rows }} ·
+        顶替拦截：{{ overview.paint_chip.cache_substitution_blocked }}
+      </div>
+    </div>
   </div>
   <div class="panel">
     <h3>当前试验季看板</h3>

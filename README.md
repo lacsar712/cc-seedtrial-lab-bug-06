@@ -25,6 +25,19 @@ pytest -q
 
 未过 DUS 封存禁发正式审定证。正确性钉在落库路径：甲=封存校验与正式证同事务直写（失败则正式证表无新增）；乙=独立影子审定草案，升正前正式证零改动，齐套后服务端原子迁移。禁止把取舍写成「整笔拒写/回滚」状态机（平台会收进 H1，H3 空）。
 
+### seedtrial-bugfix-06 · 气象缓存顶替产量（修册唯一口径=甲路径）
+
+田间气象站是空桩（`/api/stubs/weather_station/daily` 恒 501），未通即无气象真值。
+产量（T-YL）写口在同一事务内先做气象真值核验（`stubs_weather.assert_real_yield_reading`）：
+
+- 来源标注 `cache`、或空桩缺口下的零读数，一律判缓存顶替 → 抛 409、事务失败、正式产量不增，并落审计 `缓存顶替拦截`；
+- 观察员实测合法值才允许同事务落 `phenotype_records`，不再有 0→820.0 的静默顶替；
+- 总览口径灯（`paint_06.lamp`）只讲真话：空桩未通 `aligned=false`，正式产量/可疑顶替行/拦截数与落库同源，不再恒显「口径已齐」假绿；
+- 报表 `GET /api/reports/season/{id}/yield_integrity` 把缓存顶替行与实测行撕开对账。
+
+并发修段独立于修册取舍：占位键「产量顶替互斥」（`locks_svc.yield_mutex_key`，粒度=季+小区）。
+同小区并发产量记载只许一路成算，落败会话 409 且仅留审计 `争用失败`，锁随事务收口即释放；缓存顶替在任何一路都禁落正式产量。压测脚本 `scripts/race_st_b06_wx.py`，埋雷夹具 `tests/st_b06_{wx_cache,mirage_wx,race_wx}.py`。
+
 ## 模块
 
 - `trial_svc` 试验季与品种入试

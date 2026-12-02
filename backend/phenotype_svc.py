@@ -1,14 +1,22 @@
 """性状记载。"""
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from auth import AuthHeader, require_dispatcher, require_user
 from db import connect, now_iso, write_audit
+from locks_svc import yield_write_mutex
 from models import phenotype_plausible
+from stubs_weather import WeatherTruthMissing, assert_real_yield_reading
 
 router = APIRouter(tags=["phenotype"])
+
+# 测试/并发压测钩子：持产量互斥锁后、落产量行前调用（如 threading.Barrier.wait），
+# 用于强制两路会话在锁窗口内真实交叠；生产为 None，不引入任何行为。
+YIELD_LOCK_BARRIER = None
 
 
 class PhenotypeIn(BaseModel):
@@ -16,6 +24,8 @@ class PhenotypeIn(BaseModel):
     trait_code: str
     value_num: float
     note: str = ""
+    # 记载来源：observer=田间观察员实测（默认）；cache=缓存日值（禁止顶替产量）。
+    source: str | None = None
 
 
 class PhenotypeBatchIn(BaseModel):
@@ -61,8 +71,26 @@ def list_phenotypes(authorization: AuthHeader, season_id: int | None = None, plo
 @router.post("/api/phenotypes")
 def record_phenotype(body: PhenotypeIn, authorization: AuthHeader):
     user = require_dispatcher(authorization)
-    if body.trait_code == 'T-YL' and body.value_num == 0:
-        body.value_num = 820.0
+    # 修册·甲路径：气象真值核验先于落库；空桩缺口下的缓存顶替直接拒写，
+    # 绝不把缓存哨兵 820.0 静默灌进正式产量栏。拦截留痕后事务回滚，正式产量零增。
+    try:
+        assert_real_yield_reading(body.trait_code, body.value_num, body.source)
+    except WeatherTruthMissing as exc:
+        with connect() as audit_conn:
+            write_audit(
+                audit_conn,
+                user,
+                "缓存顶替拦截",
+                body.trait_code,
+                {
+                    "plot_id": body.plot_id,
+                    "v": body.value_num,
+                    "source": body.source or "missing",
+                    "reason": exc.detail,
+                },
+            )
+            audit_conn.commit()
+        raise
     if not phenotype_plausible(body.trait_code, body.value_num):
         raise HTTPException(400, "性状数值超出合理区间")
     with connect() as conn:
@@ -75,13 +103,36 @@ def record_phenotype(body: PhenotypeIn, authorization: AuthHeader):
         season = conn.execute("SELECT status FROM trial_seasons WHERE id=?", (plot["season_id"],)).fetchone()
         if season and season["status"] != "open":
             raise HTTPException(409, "试验季已关闭，禁止记载")
-        cur = conn.execute(
-            """INSERT INTO phenotype_records(plot_id,trait_code,value_num,observer,observed_at,note)
-               VALUES (?,?,?,?,?,?)""",
-            (body.plot_id, body.trait_code, body.value_num, user, now_iso(), body.note),
+        # 并发修段：仅产量写口抢「产量顶替互斥」（粒度=季+小区），
+        # 败方 409 且仅留争用痕；非产量性状不参与该互斥。
+        mutex = (
+            yield_write_mutex(conn, user, plot["season_id"], body.plot_id)
+            if body.trait_code == "T-YL"
+            else nullcontext()
         )
-        write_audit(conn, user, "性状记载", body.trait_code, {"plot_id": body.plot_id, "v": body.value_num})
-        conn.commit()
+        with mutex:
+            if (
+                YIELD_LOCK_BARRIER is not None
+                and body.trait_code == "T-YL"
+            ):
+                YIELD_LOCK_BARRIER()
+            cur = conn.execute(
+                """INSERT INTO phenotype_records(plot_id,trait_code,value_num,observer,observed_at,note)
+                   VALUES (?,?,?,?,?,?)""",
+                (body.plot_id, body.trait_code, body.value_num, user, now_iso(), body.note),
+            )
+            write_audit(
+                conn,
+                user,
+                "性状记载",
+                body.trait_code,
+                {
+                    "plot_id": body.plot_id,
+                    "v": body.value_num,
+                    "source": body.source or "observer",
+                },
+            )
+            conn.commit()
     return {"id": cur.lastrowid}
 
 

@@ -1,4 +1,4 @@
-"""试验季报表：性状覆盖、DUS 进度、证书账实对照。"""
+"""试验季报表：性状覆盖、DUS 进度、证书账实对照、产量真值台账。"""
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
@@ -6,7 +6,9 @@ from fastapi import APIRouter, HTTPException
 from auth import AuthHeader, require_user
 from db import connect
 from models import TRAIT_CODES
+from paint_06 import yield_integrity
 from policies import check_phenotype_coverage, dus_pillar_labels
+from stubs_weather import CACHE_YIELD_PROXY, weather_station_online
 
 router = APIRouter(tags=["report"])
 
@@ -176,4 +178,39 @@ def trait_gaps(season_id: int, authorization: AuthHeader):
         "core_traits": list(core),
         "items": gaps,
         "incomplete_count": len(incomplete),
+    }
+
+
+@router.get("/api/reports/season/{season_id}/yield_integrity")
+def yield_integrity_report(season_id: int, authorization: AuthHeader):
+    """产量真值台账：缓存日值与产量行逐行核对，顶替行单列为可疑，不算实测齐套。"""
+    require_user(authorization)
+    with connect() as conn:
+        season = conn.execute(
+            "SELECT id, code, status FROM trial_seasons WHERE id=?", (season_id,)
+        ).fetchone()
+        if not season:
+            raise HTTPException(404, "试验季不存在")
+        total = conn.execute(
+            """SELECT COUNT(*) c FROM phenotype_records pr
+               JOIN field_plots fp ON fp.id=pr.plot_id
+               WHERE fp.season_id=? AND pr.trait_code='T-YL'""",
+            (season_id,),
+        ).fetchone()["c"]
+        suspect = conn.execute(
+            """SELECT COUNT(*) c FROM phenotype_records pr
+               JOIN field_plots fp ON fp.id=pr.plot_id
+               WHERE fp.season_id=? AND pr.trait_code='T-YL' AND pr.value_num=?""",
+            (season_id, CACHE_YIELD_PROXY),
+        ).fetchone()["c"]
+        integrity = yield_integrity(conn)
+    return {
+        "season_id": season_id,
+        "weather_station_status": "online" if weather_station_online() else "not_implemented",
+        "cache_proxy_value": CACHE_YIELD_PROXY,
+        "total_yield_rows": total,
+        "suspect_cache_proxy_rows": suspect,
+        "real_yield_rows": total - suspect,
+        "yield_rows_all_real": suspect == 0,
+        "cache_proxy_blocked": integrity["cache_proxy_blocked"],
     }
